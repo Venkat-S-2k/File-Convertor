@@ -19,20 +19,16 @@ def warn(msg):    print(c(f"\n  !   {msg}", YELLOW))
 
 MENU = {
     "1":  ("PDF  ->  DOCX",            ".pdf",              ".docx"),
-    "2":  ("PDF  ->  TXT",             ".pdf",              ".txt"),
-    "3":  ("TXT  ->  DOCX",            ".txt",              ".docx"),
-    "4":  ("TXT  ->  PDF",             ".txt",              ".pdf"),
-    "5":  ("XLSX / XLSM  ->  CSV",     ".xlsx / .xlsm",     ".csv"),
-    "6":  ("CSV  ->  XLSX",            ".csv",              ".xlsx"),
+    "2":  ("DOCX / DOC  ->  PDF",      ".docx / .doc",      ".pdf"),
+    "3":  ("PDF  ->  JPG / PNG",       ".pdf",              "(images)"),
+    "4":  ("JPG / PNG  ->  PDF",       ".jpg / .png",       ".pdf"),
+    "5":  ("PDF  ->  TXT",             ".pdf",              ".txt"),
+    "6":  ("TXT  ->  PDF",             ".txt",              ".pdf"),
     "7":  ("HTML  ->  PDF",            ".html / .htm",      ".pdf"),
-    "8":  ("JPG / PNG  ->  PDF",       ".jpg / .png",       ".pdf"),
-    "9":  ("PDF  ->  JPG / PNG",       ".pdf",              "(images)"),
-    "10": ("Scanned PDF  ->  OCR PDF", ".pdf",              "_ocr.pdf"),
-    "11": ("DOCX / DOC  ->  PDF",      ".docx / .doc",      ".pdf"),
-    "12": ("DOCX / DOC  ->  TXT",      ".docx / .doc",      ".txt"),
-    "13": ("Merge PDFs",               ".pdf",              ".pdf"),
-    "14": ("Split PDF by pages",       ".pdf",              "(parts)"),
-    "15": ("Extract pages from PDF",   ".pdf",              ".pdf"),
+    "8":  ("Scanned PDF  ->  OCR PDF", ".pdf",              "_ocr.pdf"),
+    "9":  ("Merge PDFs",               ".pdf",              ".pdf"),
+    "10": ("Split PDF by pages",       ".pdf",              "(parts)"),
+    "11": ("Extract pages from PDF",   ".pdf",              ".pdf"),
 }
 
 def print_menu():
@@ -74,10 +70,10 @@ def print_menu():
 def ask_option() -> str:
     valid = set(MENU.keys()) | {"q"}
     while True:
-        ch = input(c("  Enter option (1-15 or q): ", CYAN)).strip()
+        ch = input(c("  Enter option (1-11 or q): ", CYAN)).strip()
         if ch in valid:
             return ch
-        err(f"'{ch}' is not a valid choice. Enter a number 1-15 or q.")
+        err(f"'{ch}' is not a valid choice. Enter a number 1-11 or q.")
 
 def normalise_path(raw: str) -> str:
     return raw.strip().strip('"').strip("'")
@@ -161,6 +157,68 @@ def collect_files(expected_exts: list[str]) -> list[str] | None:
             return [os.path.abspath(f) for f in matched]
 
         err(f"Path not found:\n     {path}")
+
+
+# ── PDF validator ────────────────────────────────────────────────────────────
+
+def validate_pdf(path: str) -> bool:
+    """
+    Try to open the PDF with pypdf before passing it to any converter.
+    Returns True if the file looks valid, False otherwise.
+    Prints a clear human-readable error on failure.
+    """
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
+    except ImportError:
+        # pypdf not installed — skip validation silently
+        return True
+
+    try:
+        reader = PdfReader(path)
+
+        # Encrypted / password-protected
+        if reader.is_encrypted:
+            err(
+                f"'{os.path.basename(path)}' is password-protected.\n"
+                "     Remove the password first before converting."
+            )
+            return False
+
+        # Empty — technically valid PDF but nothing to process
+        if len(reader.pages) == 0:
+            err(
+                f"'{os.path.basename(path)}' has no pages.\n"
+                "     The file may be empty or severely corrupted."
+            )
+            return False
+
+        return True
+
+    except PdfReadError as exc:
+        err(
+            f"'{os.path.basename(path)}' is corrupted or not a valid PDF.\n"
+            f"     Detail: {exc}"
+        )
+        return False
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "eof" in msg or "truncat" in msg or "unexpected" in msg:
+            err(
+                f"'{os.path.basename(path)}' appears incomplete or truncated.\n"
+                "     The file may not have finished downloading or was cut off."
+            )
+        elif "encrypt" in msg or "password" in msg:
+            err(
+                f"'{os.path.basename(path)}' is password-protected.\n"
+                "     Remove the password first before converting."
+            )
+        else:
+            err(
+                f"'{os.path.basename(path)}' could not be read.\n"
+                f"     Detail: {exc}"
+            )
+        return False
 
 
 # ── Page range parser ─────────────────────────────────────────────────────────
@@ -426,6 +484,8 @@ def merge_pdfs(dest_dir: str):
         if os.path.isfile(path):
             if os.path.splitext(path)[1].lower() != ".pdf":
                 warn(f"'{os.path.basename(path)}' is not a PDF — skipped.")
+            elif not validate_pdf(os.path.abspath(path)):
+                warn(f"'{os.path.basename(path)}' skipped due to validation failure.")
             else:
                 collected.append(os.path.abspath(path))
                 print(c(f"    Added: {os.path.basename(path)}", GREY))
@@ -554,20 +614,16 @@ def extract_pages(src: str, dest_dir: str):
 
 HANDLERS = {
     "1":  (pdf_to_docx,        [".pdf"]),
-    "2":  (pdf_to_txt,         [".pdf"]),
-    "3":  (txt_to_docx,        [".txt"]),
-    "4":  (txt_to_pdf,         [".txt"]),
-    "5":  (xlsx_to_csv,        [".xlsx", ".xlsm"]),
-    "6":  (csv_to_xlsx,        [".csv"]),
+    "2":  (docx_to_pdf,        [".docx", ".doc"]),
+    "3":  (None,               [".pdf"]),   # handled specially (needs fmt + dpi)
+    "4":  (images_to_pdf,      [".jpg", ".jpeg", ".png", ".bmp", ".tiff"]),
+    "5":  (pdf_to_txt,         [".pdf"]),
+    "6":  (txt_to_pdf,         [".txt"]),
     "7":  (html_to_pdf,        [".html", ".htm"]),
-    "8":  (images_to_pdf,      [".jpg", ".jpeg", ".png", ".bmp", ".tiff"]),
-    "9":  (None,               [".pdf"]),   # handled specially (needs fmt + dpi)
-    "10": (scanned_pdf_to_ocr, [".pdf"]),
-    "11": (docx_to_pdf,        [".docx", ".doc"]),
-    "12": (docx_to_txt,        [".docx", ".doc"]),
-    "13": (None,               [".pdf"]),   # handled specially (merge flow)
-    "14": (None,               [".pdf"]),   # handled specially (split flow)
-    "15": (None,               [".pdf"]),   # handled specially (extract flow)
+    "8":  (scanned_pdf_to_ocr, [".pdf"]),
+    "9":  (None,               [".pdf"]),   # handled specially (merge flow)
+    "10": (None,               [".pdf"]),   # handled specially (split flow)
+    "11": (None,               [".pdf"]),   # handled specially (extract flow)
 }
 
 
@@ -586,33 +642,36 @@ def main():
         label    = MENU[choice][0]
         print(c(f"\n  -- {label} --", BOLD))
 
-        # ── Option 13: Merge — has its own file-collection flow ──
-        if choice == "13":
+        # ── Option 9: Merge — has its own file-collection flow ──
+        if choice == "9":
             dest_dir = ask_destination(os.getcwd())
             try:
                 merge_pdfs(dest_dir)
             except Exception as exc:
                 err(f"Merge failed: {exc}")
 
-        # ── Options 14 & 15: Single-file operations with page selection ──
-        elif choice in ("14", "15"):
+        # ── Options 10 & 11: Single-file operations with page selection ──
+        elif choice in ("10", "11"):
             files = collect_files(exts)
             if not files:
                 warn("No files to process.")
             else:
-                src      = files[0]   # single file only
-                dest_dir = ask_destination(os.path.dirname(src))
-                print(c(f"\n  Output folder: {dest_dir}", GREY))
-                try:
-                    if choice == "14":
-                        split_pdf(src, dest_dir)
-                    else:
-                        extract_pages(src, dest_dir)
-                except Exception as exc:
-                    err(f"Operation failed: {exc}")
+                src = files[0]
+                if not validate_pdf(src):
+                    pass   # error already printed
+                else:
+                    dest_dir = ask_destination(os.path.dirname(src))
+                    print(c(f"\n  Output folder: {dest_dir}", GREY))
+                    try:
+                        if choice == "10":
+                            split_pdf(src, dest_dir)
+                        else:
+                            extract_pages(src, dest_dir)
+                    except Exception as exc:
+                        err(f"Operation failed: {exc}")
 
-        # ── Option 9: PDF -> images (needs fmt + dpi first) ──
-        elif choice == "9":
+        # ── Option 3: PDF -> images (needs fmt + dpi first) ──
+        elif choice == "3":
             fmt = ""
             while fmt not in ("jpg", "png"):
                 fmt = input(c("\n  Output format  (jpg / png): ", CYAN)).strip().lower()
@@ -630,6 +689,8 @@ def main():
                 total = len(files); passed = 0; failed = 0
                 for i, src in enumerate(files, 1):
                     print(c(f"\n  [{i}/{total}] {os.path.basename(src)}", BOLD))
+                    if not validate_pdf(src):
+                        failed += 1; continue
                     try:
                         pdf_to_images(src, fmt, dpi, dest_dir); passed += 1
                     except Exception as exc:
@@ -650,6 +711,9 @@ def main():
                 total = len(files); passed = 0; failed = 0
                 for i, src in enumerate(files, 1):
                     print(c(f"\n  [{i}/{total}] {os.path.basename(src)}", BOLD))
+                    # Validate PDFs before processing
+                    if exts == [".pdf"] and not validate_pdf(src):
+                        failed += 1; continue
                     try:
                         fn(src, dest_dir); passed += 1
                     except Exception as exc:

@@ -1,0 +1,9 @@
+pdf2docx
+pdfplumber 
+python-docx 
+reportlab 
+weasyprint 
+pillow 
+pdf2image 
+ocrmypdf 
+pypdf
